@@ -268,7 +268,7 @@ static inline char ascii_for(uint8_t rgb) {
 }
 
 struct FrameGrabber {
-    std::vector<uint8_t> pix;   // MAX_W * MAX_H, 0 or 1
+    std::vector<uint8_t> pix;   // MAX_W * MAX_H, {half level, R, G, B}
     int col = 0, line = 0;
     int width = 0, height = 0;  // active extents of the frame being built
     int last_width = 0, last_height = 0;
@@ -279,7 +279,8 @@ struct FrameGrabber {
     FrameGrabber() : pix((size_t)MAX_W * MAX_H, 0) {}
 
     // Returns true on the clock where a frame boundary was crossed.
-    // `rgb` is {R,G,B}, one bit per channel, matching the core's video output.
+    // `rgb` is {R,G,B}, one bit per channel, matching the core's video output,
+    // plus bit 3 for background pixels when --bg-level is given.
     // Studio II emits only black and white; colour machines can use all eight.
     bool clock(bool vs, bool hs, bool de, uint8_t rgb) {
         bool boundary = false;
@@ -299,7 +300,7 @@ struct FrameGrabber {
         if (boundary) { line = 0; col = 0; width = 0; height = 0; }
 
         if (de && line < MAX_H && col < MAX_W) {
-            pix[(size_t)line * MAX_W + col] = rgb & 7;
+            pix[(size_t)line * MAX_W + col] = rgb & 15;
             col++;
             if (col > width) width = col;
             if (line + 1 > height) height = line + 1;
@@ -317,9 +318,10 @@ struct FrameGrabber {
         for (int y = 0; y < last_height; y++) {
             for (int x = 0; x < last_width; x++) {
                 uint8_t c = pix[(size_t)y * MAX_W + x];
-                uint8_t r = (c & 4) ? 0xFF : 0x00;
-                uint8_t g = (c & 2) ? 0xFF : 0x00;
-                uint8_t b = (c & 1) ? 0xFF : 0x00;
+                uint8_t on = (c & 8) ? 0x80 : 0xFF;
+                uint8_t r = (c & 4) ? on : 0x00;
+                uint8_t g = (c & 2) ? on : 0x00;
+                uint8_t b = (c & 1) ? on : 0x00;
                 for (int sy = 0; sy < scale; sy++) {
                     for (int sx = 0; sx < scale; sx++) {
                         size_t o = (((size_t)y * scale + sy) * w + ((size_t)x * scale + sx)) * 3;
@@ -349,14 +351,14 @@ struct FrameGrabber {
         uint32_t h = 2166136261u;   // FNV-1a
         for (int y = 0; y < last_height; y++)
             for (int x = 0; x < last_width; x++)
-                h = (h ^ pix[(size_t)y * MAX_W + x]) * 16777619u;
+                h = (h ^ (pix[(size_t)y * MAX_W + x] & 7)) * 16777619u;
         return h;
     }
 
     bool blank() const {
         for (int y = 0; y < last_height; y++)
             for (int x = 0; x < last_width; x++)
-                if (pix[(size_t)y * MAX_W + x]) return false;
+                if (pix[(size_t)y * MAX_W + x] & 7) return false;
         return true;
     }
 };
@@ -562,6 +564,8 @@ static void usage(const char* argv0) {
 "    --scale N            pixel scale for PNG output (default 4)\n"
 "    --ppm                also write .ppm alongside the .png\n"
 "    --ascii              also print the frame as ASCII art\n"
+"    --bg-level           draw the Studio III background at half brightness, as\n"
+"                         the core's Original palette does\n"
 "\n"
 "  State dumps\n"
 "    --dump N[,N...]      dump CPU/video state at these frames (repeatable)\n"
@@ -641,6 +645,7 @@ int main(int argc, char** argv) {
     int  scale = 4;
     int  shot_every = 0, dump_every = 0;
     bool want_ppm = false, want_ascii = false, want_vram = false;
+    bool bg_level = false;   // off by default: game-start-sweep hashes the PNGs
     bool loader_check = false;
     bool cart_loader_only = false;
     bool shot_last = false, frame_log = false, quiet = false;
@@ -721,6 +726,7 @@ int main(int argc, char** argv) {
         else if (a == "--shot-last")  shot_last = true;
         else if (a == "--ppm")        want_ppm = true;
         else if (a == "--ascii")      want_ascii = true;
+        else if (a == "--bg-level")   bg_level = true;
         else if (a == "--vram")       want_vram = true;
         else if (a == "--joy") {
             std::string t = next("--joy");
@@ -1083,7 +1089,8 @@ int main(int argc, char** argv) {
                                  top->rootp->top__DOT__bitmap_de != 0,
                                  (uint8_t)((top->VGA_R ? 4 : 0) |
                                            (top->VGA_G ? 2 : 0) |
-                                           (top->VGA_B ? 1 : 0)));
+                                           (top->VGA_B ? 1 : 0) |
+                                           (bg_level && top->rootp->top__DOT__video_bg ? 8 : 0)));
         if (boundary) clks_in_frame = 0; else clks_in_frame++;
 
         {
