@@ -281,6 +281,15 @@ The complete four-page archival object contains both related variants. Press
 distinct two-player/vertical-intercept game. The surviving source notes do not
 document its play controls, so they remain unverified.
 
+### Colors Stars and Trek (RCA prototype)
+
+Use the complete eight-page ST2, which includes the game's own resident ROM, with Machine set to Studio III NTSC. On Studio III PAL the bottom third of Trek's screen is garbage; Studio II shows both games in monochrome.
+
+- `A1` Stars: a three-by-three star puzzle with a counter. Its rules are unverified.
+- `A2` Trek: a saucer crosses above the Enterprise. `A0` fires; a hit scores 10.
+
+The alternate version from the Paul's Printer tape has no colour setup and draws in black on Studio III. Use Studio II for it.
+
 ### A Cheap Graphics Computer
 
 Do not press CLEAR while changing modes; it destroys program data. Use `B0` to return to mode selection and save most CPU registers into RAM.

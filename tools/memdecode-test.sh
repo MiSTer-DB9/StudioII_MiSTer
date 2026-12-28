@@ -20,6 +20,10 @@
 #   $0000 read   -> system ROM       still ROM, obviously
 #   $1000 read   -> RAM $0800        ROM is NOT mirrored above $0FFF
 #   $1200 read   -> open bus         A9 = 1
+#
+# Colors Stars and Trek, recognized by CRC, gets RAM at $0A00-$0AFF. A second
+# probe cartridge is run with its CRC forced to Trek's, without it, and as a
+# replacement for a cartridge that had it.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -60,10 +64,45 @@ EOF
 "$RTL" --bios "$ROOT/rom/studio2.rom" --cart "$TMP/memtest.bin" \
        --frames 30 --dump 29 --vram --dump-file "$TMP/dump.txt" --quiet >/dev/null
 
+# The same probe twice: trek.bin ends in two bytes that make its CRC F498.
+python3 - "$TMP/trek.bin" "$TMP/plain.bin" <<'EOF'
+import sys
+def store(hi, lo, v): return [0xF8, hi, 0xB7, 0xF8, lo, 0xA7, 0xF8, v, 0x57]
+def load(hi, lo):     return [0xF8, hi, 0xB7, 0xF8, lo, 0xA7, 0x07, 0x56, 0x16]
+def shift16(c):
+    for _ in range(16): c = ((c << 1) ^ 0x1021) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
+    return c
+
+code  = [0x04, 0x02, 0xF8, 0x08, 0xB6, 0xF8, 0xF1, 0xA6]    # R6 = $08F1
+code += store(0x08, 0x00, 0x3C) + store(0x0A, 0x00, 0x5A) + store(0x0A, 0xFF, 0xA5)
+for hi, lo in ((0x0A, 0x00), (0x0A, 0xFF), (0x08, 0x00), (0x0B, 0x00)):
+    code += load(hi, lo)
+code += store(0x08, 0xFF, 0xEE)
+code += [0x30, len(code) & 0xFF]                            # branch to self
+body = bytes(code) + bytes(0x3FE - len(code))
+
+crc = 0xFFFF
+for i in range(0, len(body), 2): crc = shift16(crc ^ (body[i] << 8 | body[i + 1]))
+tail = crc ^ next(v for v in range(0x10000) if shift16(v) == 0xF498)
+open(sys.argv[1], 'wb').write(body + tail.to_bytes(2, 'big'))
+open(sys.argv[2], 'wb').write(body + bytes(2))
+EOF
+
+probe() {  # $1 = dump name, rest = simulator arguments
+    local name=$1; shift
+    "$RTL" --bios "$ROOT/rom/studio2.rom" "$@" --vram --dump-file "$TMP/$name.txt" \
+           --quiet >/dev/null
+}
+probe trek  --cart "$TMP/trek.bin"  --frames 30 --dump 29 &
+probe plain --cart "$TMP/plain.bin" --frames 30 --dump 29 &
+probe swap  --cart "$TMP/trek.bin"  --swap "$TMP/plain.bin@30" --frames 60 --dump 59 &
+wait
+
+dump=dump
 byte() {  # $1 = address, e.g. 08F0
     local row=${1:0:3}0 col=$(( 16#${1:3:1} ))
     awk -v r="  ${row}: " -v c="$col" \
-        'index($0,r)==1 { print toupper($(c+2)); exit }' "$TMP/dump.txt"
+        'index($0,r)==1 { print toupper($(c+2)); exit }' "$TMP/$dump.txt"
 }
 
 rom0=$(python3 -c "print('%02X' % open('$ROOT/rom/studio2.rom','rb').read(1)[0])")
@@ -88,5 +127,15 @@ check "read \$0A00 (A9=1, open bus)"    08F2 FF
 check "read \$0000 (system ROM)"        08F3 "$rom0"
 check "read \$1000 (RAM, not ROM)"      08F4 3C
 check "read \$1200 (A9=1, open bus)"    08F5 FF
+
+for dump in trek plain swap; do
+    if [[ $dump == trek ]]; then lo=5A hi=A5; else lo=FF hi=FF; fi
+    echo "second display page, $dump cartridge:"
+    check "program ran to completion"      08FF EE
+    check "read back \$0A00"               08F1 $lo
+    check "read back \$0AFF"               08F2 $hi
+    check "\$0800 not aliased by \$0A00"   08F3 3C
+    check "read \$0B00 (open bus)"         08F4 FF
+done
 
 exit $fail

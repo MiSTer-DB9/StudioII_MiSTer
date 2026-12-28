@@ -182,7 +182,7 @@ Studio II / Studio III NTSC base map:
 
 - `$0000-$07FF`: firmware/resident games.
 - `$0800-$09FF`: 512-byte RAM.
-- `$0A00-$0BFF`: cartridge window.
+- `$0A00-$0BFF`: cartridge window. Colors Stars and Trek gets RAM at `$0A00-$0AFF` instead; see below.
 - `$0C00-$0DFF`: RAM mirror unless paged software owns it.
 - `$0E00-$0FFF`: cartridge window.
 - Undecoded reads return `$FF`.
@@ -194,6 +194,10 @@ Visicom uses `$0000-$07FF` for resident ROM, `$0800-$0FFF` for the loaded cartri
 Raw `.bin`/`.rom` images load from `$0400` on Studio machines and `$0800` on Visicom.
 
 `.st2` files are detected by `RCA2` magic and use the header page table. On Studio II and Studio III, valid mapped pages `$00-$07` may overlay resident ROM without modifying firmware BRAM. Pages `$0C/$0D` may replace the normal RAM mirror. Pages `$08-$09` remain RAM and are rejected; Studio III also reserves colour page `$0B`. Visicom accepts only cartridge pages `$08-$0F`. Pages `$10+` are dropped.
+
+Colors Stars and Trek, an RCA prototype, keeps a second display page in RAM at `$0A00-$0AFF`. None of the modelled consoles has RAM there, so the core provides it only when the CRC of the loaded file matches one of the six known Trek images (`trek_crc` in `rtl/rcastudioii.sv`), and drops it on unload or when another cartridge is loaded. It reuses the Visicom plane 1 BRAM. A rebuilt ST2 with a different header has a different CRC and must be added to the list. The game also needs its own resident ROM, so use the eight-page ST2 (pages `$00-$07`); a cartridge-only image runs with garbled scores.
+
+Trek's display routine repeats each row twice until the display ends, which suits the 128-line NTSC display. On the 192-line PAL display it runs past `$0AFF` and shows colour RAM in the bottom third. On NTSC only the last scanline does this.
 
 Unloading clears page ownership and exposes resident firmware again.
 
@@ -264,6 +268,8 @@ The Verilator headless model is built with:
 ```sh
 make -C verilator headless
 ```
+
+Its screenshots draw every colour at full brightness. Add `--bg-level` to show the Studio III background at half brightness, as the core does; without it, blue artwork on the blue background disappears.
 
 The Docker Quartus helper remains a separate optional workflow. Do not encode maintainer-specific local installation paths into repository scripts or documentation.
 

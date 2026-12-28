@@ -267,7 +267,7 @@ cdp1802 cdp1802 (
 //   $0000-$07FF  ROM      system ROM, plus the built-in games at $0400-$07FF
 //                         (a cartridge takes that half over when plugged in)
 //   $0800-$09FF  RAM      512 bytes: system/program memory, then display memory
-//   $0A00-$0BFF  cart     multicart window
+//   $0A00-$0BFF  cart     multicart window; Trek gets RAM at $0A00-$0AFF
 //   $0C00-$0DFF  RAM/ROM  the RAM mirror by default; a cartridge may page ROM
 //                         over it (asteroids/berzerk/pacman/scramble .st2 do)
 //   $0E00-$0FFF  cart     multicart window
@@ -310,6 +310,12 @@ wire        cart_sel = bank0 && cart_page[ram_a[11:8]] &&
 wire        vis_ram  = machine_visicom && !bank0 && !ram_a[9];            // 512B, plane 0 in its top half
 wire        vis_pl1  = machine_visicom && !bank0 && (ram_a[9:8] == 2'b11);// 256B, plane 1
 
+// Colors Stars and Trek keeps its second display page in RAM at $0A00-$0AFF.
+// Borrow the Visicom's plane 1 BRAM for the cartridges known to need it.
+reg  [3:0]  cart_trek = 4'b0000;                                          // one per machine
+wire        trek_ram = cart_trek[machine] && bank0 && (ram_a[11:8] == 4'hA) &&
+	                   !machine_visicom && !chip8_active && !fn_active;
+
 // OpenStudio2 4 KiB RAM window at $1000-$1FFF
 // Suppress 512-byte RAM mirrors while OS2 is active
 wire        os2_ram_sel = chip8_os2_active && (ram_a[15:12] == 4'h1);
@@ -320,7 +326,7 @@ wire        ram_sel  = machine_visicom
 
 wire        cpu_wr   = ram_wr && ram_sel && !vis_pl1;             // native/Visicom main RAM
 wire        os2_cpu_wr = ram_wr && os2_ram_sel;                   // OpenStudio2 4 KiB CHIP-8 RAM
-wire        pl1_wr   = ram_wr && vis_pl1;                         // Visicom's second plane
+wire        pl1_wr   = ram_wr && (vis_pl1 || trek_ram);           // Visicom's second plane, Trek's second page
 wire        col_wr   = ram_wr && col_sel;
 
 // ---- CDP1864 colour RAM ---------------------------------------------------
@@ -348,7 +354,7 @@ always @(posedge clk_sys) begin
 	rom_sel_q     <= rom_sel | rom_hi;
 	cart_sel_q    <= cart_sel;
 	ram_sel_q     <= ram_sel;
-	pl1_sel_q     <= vis_pl1;
+	pl1_sel_q     <= vis_pl1 || trek_ram;
 	col_sel_q     <= col_sel;
 	col_addr_q    <= ram_a[5:0];
 	os2_ram_sel_q <= os2_ram_sel;
@@ -495,6 +501,17 @@ always @(posedge clk_sys) begin
 			MACHINE_VISICOM: cart_page_vis     <= 16'h0000;
 		endcase
 	end
+end
+
+// Colors Stars and Trek, by CRC16-CCITT of the exact download
+wire        trek_crc = (cart_crc == 16'hF498) || (cart_crc == 16'h61B8) || // ID09_02 .bin, .st2
+	                   (cart_crc == 16'h1252) ||                           // ID09_02 .st2 with its ROM
+	                   (cart_crc == 16'h9080) || (cart_crc == 16'hFF89) || // ID13_01 .bin, .st2
+	                   (cart_crc == 16'hD2E7);                             // ID13_01 .st2 with its ROM
+
+always @(posedge clk_sys) begin
+	if (cart_dl_done)                      cart_trek[machine] <= trek_crc;
+	else if (cart_dl_start || cart_unload) cart_trek[machine] <= 1'b0;
 end
 
 // --------------- firmware, BRAMs, CHIP-8  ---------------
